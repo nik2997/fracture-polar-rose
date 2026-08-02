@@ -1,0 +1,423 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Fracture Depth Stereonet App</title>
+<style>
+:root{--bg:#f3f3f1;--surface:#fbfbfa;--text:#1f1f1b;--muted:#6f726d;--border:#d5d8d1;--accent:#0f6b70;--shadow:0 10px 24px rgba(0,0,0,0.06);--radius:14px}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{margin:0;font-family:Inter,system-ui,sans-serif;color:var(--text);background:var(--bg)}
+.wrap{max-width:1500px;margin:0 auto;padding:8px}
+.panel{background:var(--surface);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow);overflow:hidden}
+.toolbar{display:grid;grid-template-columns:1.1fr 0.85fr 0.6fr 0.6fr 0.6fr 0.55fr 0.55fr 0.9fr 1fr;gap:8px;align-items:end;padding:8px 10px;border-bottom:1px solid var(--border);background:#f5f5f3}
+.titlebox{display:grid;gap:2px;min-width:0}
+.titlebox h1{margin:0;font-size:22px;line-height:1.08}
+.subtitle{font-size:11px;color:var(--muted);line-height:1.1}
+.field{display:grid;gap:4px;min-width:0}
+label{font-size:12px;color:var(--muted);line-height:1.1}
+input[type=number],input[type=file],input[type=range],select{width:100%;font:inherit}
+input[type=number],input[type=file],select{padding:7px 9px;border-radius:8px;border:1px solid var(--border);background:white;font-size:14px}
+input[type=range]{accent-color:var(--accent);margin:0}
+.range-caption{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-top:0}
+.content{padding:8px;display:grid;gap:6px}
+.meta{display:flex;flex-wrap:wrap;gap:14px;color:var(--muted);font-size:13px;padding:2px 4px}
+.chart-card{background:#ececeb;border:1px solid #d4d7d1;border-radius:12px;padding:6px 6px 8px}
+canvas{width:100%;max-width:1120px;aspect-ratio:1/1;display:block;margin:0 auto;background:#ffffff;border-radius:50%}
+.window-block{display:grid;gap:4px;padding:6px 4px 0}
+.well-track{position:relative;height:20px;border-radius:999px;background:linear-gradient(180deg,#d9ddd8 0%,#cfd4cf 100%);border:1px solid #bcc2bc;overflow:hidden}
+.well-window{position:absolute;top:1px;height:16px;border-radius:999px;background:linear-gradient(180deg,#199199 0%,#0f6b70 100%);box-shadow:inset 0 0 0 1px rgba(255,255,255,0.35);cursor:grab;display:none}
+.well-window.active{cursor:grabbing}
+.well-window::before,.well-window::after{content:'';position:absolute;top:2px;width:5px;height:11px;border-radius:999px;background:rgba(255,255,255,0.62)}
+.well-window::before{left:6px}
+.well-window::after{right:6px}
+.depth-scale{display:flex;justify-content:space-between;color:var(--muted);font-size:12px;padding:1px 1px 0}
+.colmap-note{font-size:11px;color:var(--muted);grid-column:1/-1;padding:0 4px}
+@media (max-width:1180px){.toolbar{grid-template-columns:1fr 1fr}.titlebox{grid-column:1/-1}}
+@media (max-width:760px){.toolbar{grid-template-columns:1fr}canvas{max-width:100%}.titlebox h1{font-size:19px}}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="panel">
+    <div class="toolbar">
+      <div class="titlebox">
+        <h1>Fracture Depth Stereonet</h1>
+        <div class="subtitle">Полюсная диаграмма (нижняя полусфера) со скользящим окном глубины</div>
+      </div>
+      <div class="field">
+        <label for="fileInput">CSV-файл</label>
+        <input id="fileInput" type="file" accept=".csv,text/csv">
+      </div>
+      <div class="field">
+        <label for="colDip">Столбец Dip</label>
+        <select id="colDip"></select>
+      </div>
+      <div class="field">
+        <label for="colDipDir">Столбец DipDir</label>
+        <select id="colDipDir"></select>
+      </div>
+      <div class="field">
+        <label for="colDepth">Столбец Distance</label>
+        <select id="colDepth"></select>
+      </div>
+      <div class="field">
+        <label for="windowSize">Окно, м</label>
+        <input id="windowSize" type="number" value="50" min="5" step="5">
+      </div>
+      <div class="field">
+        <label for="stepSize">Шаг, м</label>
+        <input id="stepSize" type="number" value="5" min="1" step="1">
+      </div>
+      <div class="field">
+        <label for="pointSize">Размер точек</label>
+        <input id="pointSize" type="range" min="0" max="12" step="0.5" value="5">
+        <div class="range-caption"><span>0</span><span id="pointValue">5</span><span>12</span></div>
+      </div>
+      <div class="field">
+        <label for="contourStrength">Плотность KDE</label>
+        <input id="contourStrength" type="range" min="0" max="100" step="1" value="58">
+        <div class="range-caption"><span>0</span><span id="contourValue">58</span><span>100</span></div>
+      </div>
+      <div class="colmap-note" id="colmapNote"></div>
+    </div>
+    <div class="content">
+      <div class="meta">
+        <div id="intervalMeta">-</div>
+        <div id="countMeta">n=-</div>
+      </div>
+      <div class="chart-card">
+        <canvas id="plot" width="1100" height="1100"></canvas>
+      </div>
+      <div class="window-block">
+        <div id="wellTrack" class="well-track">
+          <div id="wellWindow" class="well-window"></div>
+        </div>
+        <div class="depth-scale">
+          <span id="rangeMin">0</span>
+          <span id="rangeNow">0-50</span>
+          <span id="rangeMax">0</span>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+<script>
+const canvas = document.getElementById('plot');
+const ctx = canvas.getContext('2d');
+const fileInput = document.getElementById('fileInput');
+const colDipEl = document.getElementById('colDip');
+const colDipDirEl = document.getElementById('colDipDir');
+const colDepthEl = document.getElementById('colDepth');
+const colmapNote = document.getElementById('colmapNote');
+const intervalMeta = document.getElementById('intervalMeta');
+const countMeta = document.getElementById('countMeta');
+const rangeMin = document.getElementById('rangeMin');
+const rangeNow = document.getElementById('rangeNow');
+const rangeMax = document.getElementById('rangeMax');
+const windowSizeEl = document.getElementById('windowSize');
+const stepSizeEl = document.getElementById('stepSize');
+const pointSizeEl = document.getElementById('pointSize');
+const pointValue = document.getElementById('pointValue');
+const contourStrengthEl = document.getElementById('contourStrength');
+const contourValue = document.getElementById('contourValue');
+const wellTrack = document.getElementById('wellTrack');
+const wellWindow = document.getElementById('wellWindow');
+
+let rawRows = [];
+let headerCols = [];
+let allData = [];
+let minDepth = 0, maxDepth = 0;
+let globalDensityMax = 0;
+let currentStart = 0;
+let isDragging = false;
+let dragOffsetPx = 0;
+
+function splitCSVLine(line){
+  return line.split(',').map(s => s.trim());
+}
+
+function guessColumnIndex(cols, candidates){
+  const lower = cols.map(c => c.toLowerCase());
+  for (const cand of candidates){
+    const idx = lower.indexOf(cand.toLowerCase());
+    if (idx !== -1) return idx;
+  }
+  return -1;
+}
+
+function populateColumnSelectors(cols){
+  headerCols = cols;
+  [colDipEl, colDipDirEl, colDepthEl].forEach(sel => { sel.innerHTML = ''; });
+  cols.forEach((c, i) => {
+    const opt1 = document.createElement('option'); opt1.value = i; opt1.textContent = c || ('(столбец ' + (i+1) + ')');
+    colDipEl.appendChild(opt1);
+    const opt2 = opt1.cloneNode(true); colDipDirEl.appendChild(opt2);
+    const opt3 = opt1.cloneNode(true); colDepthEl.appendChild(opt3);
+  });
+  const dipGuess = guessColumnIndex(cols, ['Dip']);
+  const dipDirGuess = guessColumnIndex(cols, ['Dip Direction','DipDir','Dip_Direction','Azimuth']);
+  const depthGuess = guessColumnIndex(cols, ['Distance','Depth']);
+  colDipEl.value = dipGuess !== -1 ? dipGuess : 0;
+  colDipDirEl.value = dipDirGuess !== -1 ? dipDirGuess : 0;
+  colDepthEl.value = depthGuess !== -1 ? depthGuess : 0;
+  colmapNote.textContent = 'Определены столбцы автоматически. Проверьте и при необходимости измените сопоставление.';
+}
+
+function buildDataFromSelectedColumns(){
+  const idxDip = parseInt(colDipEl.value, 10);
+  const idxDipDir = parseInt(colDipDirEl.value, 10);
+  const idxDepth = parseInt(colDepthEl.value, 10);
+  const rows = [];
+  for (const parts of rawRows){
+    const dip = parseFloat((parts[idxDip]||'').replace(',', '.'));
+    const dipDir = parseFloat((parts[idxDipDir]||'').replace(',', '.'));
+    const depth = parseFloat((parts[idxDepth]||'').replace(',', '.'));
+    if (!Number.isFinite(dip) || !Number.isFinite(dipDir) || !Number.isFinite(depth)) continue;
+    if (dip < 0 || dip > 90) continue;
+    if (dipDir < 0 || dipDir > 360) continue;
+    if (depth < 0) continue;
+    rows.push({dip: dip, dipDir: ((dipDir % 360) + 360) % 360, depth: depth});
+  }
+  rows.sort((a,b) => a.depth - b.depth);
+  return rows;
+}
+
+function deg2rad(d){ return d * Math.PI / 180; }
+
+function clamp(v, a, b){ return Math.max(a, Math.min(b, v)); }
+
+function poleFromPlane(dipDir, dip){
+  const trend = (dipDir + 180) % 360;
+  const r = Math.sqrt(2) * Math.sin(deg2rad(dip) / 2);
+  const t = deg2rad(trend);
+  return {x: r * Math.sin(t), y: -r * Math.cos(t)};
+}
+
+function colorRamp(t){
+  const stops = [[0.00,[224,227,231]],[0.15,[198,233,235]],[0.35,[134,232,160]],[0.55,[212,237,74]],[0.72,[255,208,39]],[0.88,[255,110,8]],[1.00,[225,24,24]]];
+  for (let i=0;i<stops.length-1;i++){
+    const [t0,c0] = stops[i];
+    const [t1,c1] = stops[i+1];
+    if (t>=t0 && t<=t1){
+      const k = (t-t0)/(t1-t0);
+      const c = c0.map((v,j)=>Math.round(v+(c1[j]-v)*k));
+      return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
+    }
+  }
+  return 'rgb(224,227,231)';
+}
+
+function getContourParams(){
+  const s = Number(contourStrengthEl.value)/100;
+  return {sigma: 0.10 - 0.05*s + 0.05, threshold: 0.07 - 0.05*s, gain: 1.4 + 2.4*s, alpha: 0.95 - 0.55*s + 0.55, power: 0.95 - 0.38*s};
+}
+
+function drawBase(cx, cy, R){
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = '#ececeb';
+  ctx.fillRect(0, 0, canvas.width, canvas.height);
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.fillStyle = '#ffffff'; ctx.fill();
+  ctx.lineWidth = 3; ctx.strokeStyle = '#111'; ctx.stroke();
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.clip();
+  ctx.strokeStyle = 'rgba(120,120,120,0.22)'; ctx.lineWidth = 1;
+  for (let a=0; a<360; a+=10){
+    const t = deg2rad(a);
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(cx + R*Math.sin(t), cy - R*Math.cos(t)); ctx.stroke();
+  }
+  for (let i=1;i<=9;i++){
+    const rr = i/9 * R;
+    ctx.beginPath(); ctx.arc(cx, cy, rr, 0, Math.PI*2); ctx.stroke();
+  }
+  ctx.restore();
+  const labels = [['N',cx,cy-R-42],['E',cx+R+44,cy+6],['S',cx,cy+R+54],['W',cx-R-44,cy+6]];
+  ctx.fillStyle = '#1d1d1b'; ctx.font = '36px Inter, sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+  labels.forEach(([txt,x,y]) => ctx.fillText(txt, x, y));
+  for (let a=0; a<360; a+=10){
+    const t = deg2rad(a);
+    const r1 = R - (a%90===0 ? 3 : 0);
+    const r2 = R + (a%30===0 ? 16 : 10);
+    ctx.beginPath(); ctx.moveTo(cx + r1*Math.sin(t), cy - r1*Math.cos(t)); ctx.lineTo(cx + r2*Math.sin(t), cy - r2*Math.cos(t));
+    ctx.lineWidth = 3; ctx.strokeStyle = '#111'; ctx.stroke();
+  }
+}
+
+function computeDensityGrid(points, sigma){
+  const n = 170;
+  let grid = [];
+  let maxVal = 0;
+  for (let iy=0; iy<n; iy++){
+    for (let ix=0; ix<n; ix++){
+      const x = -1 + 2*ix/(n-1);
+      const y = -1 + 2*iy/(n-1);
+      if (Math.sqrt(x*x+y*y) > 1) continue;
+      let val = 0;
+      for (const p of points){
+        const dx = x - p.x, dy = y - p.y;
+        val += Math.exp(-(dx*dx+dy*dy)/(2*sigma*sigma));
+      }
+      grid.push({x:x, y:y, val:val});
+      if (val > maxVal) maxVal = val;
+    }
+  }
+  return {grid: grid, maxVal: maxVal, n: n};
+}
+
+function recomputeGlobalDensityScale(){
+  if (!allData.length){ globalDensityMax = 0; return; }
+  const params = getContourParams();
+  const polesAll = allData.map(d => poleFromPlane(d.dipDir, d.dip));
+  globalDensityMax = computeDensityGrid(polesAll, params.sigma).maxVal;
+}
+
+function drawDensity(points, cx, cy, R){
+  if (!points.length || globalDensityMax===0) return;
+  const params = getContourParams();
+  const result = computeDensityGrid(points, params.sigma);
+  for (const cell of result.grid){
+    let t = cell.val / globalDensityMax;
+    t = Math.pow(Math.max(0,t), params.power);
+    const tt = (t - params.threshold) * params.gain;
+    if (tt <= 0) continue;
+    const c = Math.min(1, tt);
+    ctx.fillStyle = colorRamp(c);
+    ctx.globalAlpha = Math.min(0.96, (0.10 + c*0.75) * params.alpha);
+    const px = cx + cell.x*R;
+    const py = cy + cell.y*R;
+    const s = (2*R/(result.n-1))*1.2;
+    ctx.fillRect(px - s/2, py - s/2, s, s);
+  }
+  ctx.globalAlpha = 1;
+}
+
+function drawPoints(points, cx, cy, R){
+  const size = Number(pointSizeEl.value);
+  if (size <= 0) return;
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, R, 0, Math.PI*2); ctx.clip();
+  ctx.lineWidth = 1.15; ctx.strokeStyle = 'rgba(100,100,100,0.9)'; ctx.fillStyle = '#f7f7f7';
+  for (const p of points){
+    const px = cx + p.x*R, py = cy + p.y*R;
+    ctx.beginPath();
+    ctx.moveTo(px, py-size); ctx.lineTo(px+size, py); ctx.lineTo(px, py+size); ctx.lineTo(px-size, py);
+    ctx.closePath(); ctx.fill(); ctx.stroke();
+  }
+  ctx.restore();
+}
+
+function updateWindowBar(){
+  if (!allData.length){ wellWindow.style.display = 'none'; return; }
+  wellWindow.style.display = 'block';
+  const windowSize = Math.max(1, Number(windowSizeEl.value) || 50);
+  const total = Math.max(1, maxDepth - minDepth);
+  const trackW = wellTrack.clientWidth;
+  const leftRatio = (currentStart - minDepth) / total;
+  const widthRatio = Math.min(1, windowSize/total);
+  const pxWidth = Math.max(18, widthRatio*trackW);
+  const pxLeft = Math.min(leftRatio*trackW, Math.max(0, trackW - pxWidth));
+  wellWindow.style.left = pxLeft + 'px';
+  wellWindow.style.width = pxWidth + 'px';
+  rangeMin.textContent = minDepth.toFixed(0);
+  rangeMax.textContent = maxDepth.toFixed(0);
+  rangeNow.textContent = currentStart.toFixed(1) + '-' + (currentStart+windowSize).toFixed(1);
+}
+
+function render(){
+  const W = canvas.width, H = canvas.height;
+  const cx = W/2, cy = H/2;
+  const R = Math.min(W,H)*0.43;
+  drawBase(cx, cy, R);
+  if (!allData.length) return;
+  const windowSize = Math.max(1, Number(windowSizeEl.value) || 50);
+  const end = currentStart + windowSize;
+  const subset = allData.filter(d => d.depth>=currentStart && d.depth<end);
+  const poles = subset.map(d => poleFromPlane(d.dipDir, d.dip));
+  drawDensity(poles, cx, cy, R);
+  drawBase(cx, cy, R);
+  drawDensity(poles, cx, cy, R);
+  drawPoints(poles, cx, cy, R);
+  contourValue.textContent = contourStrengthEl.value;
+  pointValue.textContent = pointSizeEl.value;
+  intervalMeta.textContent = currentStart.toFixed(1) + ' - ' + end.toFixed(1) + ' м';
+  countMeta.textContent = 'n=' + subset.length;
+  updateWindowBar();
+}
+
+function clampStart(val){
+  const windowSize = Math.max(1, Number(windowSizeEl.value) || 50);
+  const maxStart = Math.max(minDepth, maxDepth - windowSize);
+  const step = Math.max(1, Number(stepSizeEl.value) || 5);
+  const snapped = Math.round((val - minDepth)/step)*step + minDepth;
+  return clamp(snapped, minDepth, maxStart);
+}
+
+function setStartFromTrack(clientX, keepOffset=false){
+  const rect = wellTrack.getBoundingClientRect();
+  const windowSize = Math.max(1, Number(windowSizeEl.value) || 50);
+  const total = Math.max(1, maxDepth - minDepth);
+  const trackW = rect.width;
+  const widthRatio = Math.min(1, windowSize/total);
+  const windowPx = Math.max(18, widthRatio*trackW);
+  let leftPx = clientX - rect.left - (keepOffset ? dragOffsetPx : windowPx/2);
+  leftPx = clamp(leftPx, 0, Math.max(0, trackW - windowPx));
+  const leftRatio = trackW>windowPx ? leftPx/(trackW-windowPx) : 0;
+  const maxStart = Math.max(minDepth, maxDepth - windowSize);
+  const rawStart = minDepth + leftRatio*(maxStart-minDepth);
+  currentStart = clampStart(rawStart);
+  render();
+}
+
+function handleColumnsChanged(){
+  allData = buildDataFromSelectedColumns();
+  if (!allData.length){ minDepth = 0; maxDepth = 0; render(); return; }
+  minDepth = allData[0].depth;
+  maxDepth = allData[allData.length-1].depth;
+  currentStart = clampStart(minDepth);
+  recomputeGlobalDensityScale();
+  render();
+}
+
+fileInput.addEventListener('change', async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
+  const text = await file.text();
+  const lines = text.trim().split(/\r?\n/).filter(Boolean);
+  if (!lines.length) return;
+  const cleanFirstLine = lines[0].replace(/^\uFEFF/, '');
+  const header = splitCSVLine(cleanFirstLine);
+  rawRows = lines.slice(1).map(l => splitCSVLine(l));
+  populateColumnSelectors(header);
+  handleColumnsChanged();
+});
+
+colDipEl.addEventListener('change', handleColumnsChanged);
+colDipDirEl.addEventListener('change', handleColumnsChanged);
+colDepthEl.addEventListener('change', handleColumnsChanged);
+
+windowSizeEl.addEventListener('input', () => { currentStart = clampStart(currentStart); render(); });
+stepSizeEl.addEventListener('input', () => { currentStart = clampStart(currentStart); render(); });
+pointSizeEl.addEventListener('input', render);
+contourStrengthEl.addEventListener('input', () => { recomputeGlobalDensityScale(); render(); });
+window.addEventListener('resize', updateWindowBar);
+
+wellWindow.addEventListener('pointerdown', (e) => {
+  if (!allData.length) return;
+  isDragging = true;
+  const rect = wellWindow.getBoundingClientRect();
+  dragOffsetPx = e.clientX - rect.left;
+  wellWindow.setPointerCapture(e.pointerId);
+});
+wellTrack.addEventListener('pointerdown', (e) => {
+  if (!allData.length) return;
+  if (e.target === wellWindow) return;
+  setStartFromTrack(e.clientX, false);
+});
+window.addEventListener('pointermove', (e) => { if (isDragging) setStartFromTrack(e.clientX, true); });
+window.addEventListener('pointerup', () => { isDragging = false; });
+
+drawBase(canvas.width/2, canvas.height/2, Math.min(canvas.width, canvas.height)*0.43);
+</script>
+</body>
+</html>
